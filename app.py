@@ -23,20 +23,14 @@ def init_google_sheets():
             creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
             st.success("✅ Using Google Cloud credentials from Streamlit Secrets")
         else:
-            # For local development, check if credentials.json exists
-            SERVICE_ACCOUNT_FILE = 'credentials.json'
-            if os.path.exists(SERVICE_ACCOUNT_FILE):
-                creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
-                st.warning("⚠️ Using local credentials file")
-            else:
-                # No credentials available
-                st.warning("⚠️ Google Sheets not configured")
-                st.info("""
-                To enable Google Sheets functionality:
-                1. For production: Add credentials to Streamlit Secrets
-                2. For local testing: Place credentials.json in app directory
-                """)
-                return None
+            # No credentials available - run in local mode without Google Sheets
+            st.warning("⚠️ Google Sheets not configured - running in local mode")
+            st.info("""
+            To enable Google Sheets functionality:
+            1. For production: Add credentials to Streamlit Secrets
+            2. For local testing: Use Streamlit Secrets or environment variables
+            """)
+            return None
                 
         service = build('sheets', 'v4', credentials=creds)
         return service.spreadsheets()
@@ -136,9 +130,9 @@ def main():
             st.warning("Logo image not found")
     with col2:
         st.markdown("## Globe Telegram Report Parser")
-        st.markdown("Submit team reports directly to Google Sheets")
+        st.markdown("Data extraction tool" + (" with Google Sheets" if 'gcp_service_account' in st.secrets else " (local mode)"))
     
-    # Initialize Google Sheets
+    # Initialize Google Sheets (will return None if no credentials)
     sheet = init_google_sheets()
     
     # Initialize session state
@@ -148,6 +142,8 @@ def main():
         st.session_state.submitted = False
     if 'extracted_data' not in st.session_state:
         st.session_state.extracted_data = None
+    if 'all_data' not in st.session_state:
+        st.session_state.all_data = []
     
     # Input area
     st.markdown("### Paste Report Message")
@@ -186,6 +182,9 @@ PALERMO GALOT 7/4/3
                                      columns=["Senior", "Junior", "Dispatch", "Delay", "Completion", "Date"])
                     st.dataframe(df)
                     st.session_state.message_text = message
+                    
+                    # Store all extracted data
+                    st.session_state.all_data.extend(extracted_rows)
                 else:
                     st.warning("No valid team data found. Please check the format.")
                     st.info("""
@@ -198,9 +197,13 @@ PALERMO GALOT 7/4/3
             except Exception as e:
                 st.error(f"Error: {str(e)}")
     
-    # Show confirmation and submission section
+    # Show data and options
     if st.session_state.extracted_data:
+        df = pd.DataFrame(st.session_state.extracted_data, 
+                         columns=["Senior", "Junior", "Dispatch", "Delay", "Completion", "Date"])
+        
         if sheet:
+            # Google Sheets is available
             confirm = st.checkbox("Confirm submission to Google Sheets")
             if confirm:
                 if st.button("Final Submit to Google Sheets"):
@@ -223,31 +226,48 @@ PALERMO GALOT 7/4/3
                             
                         except Exception as e:
                             st.error(f"Error submitting to Google Sheets: {str(e)}")
-                            st.info("Please ensure: 1) Your service account has edit access to the Google Sheet, 2) The Sheet ID is correct, 3) The Google Sheet exists")
         else:
-            st.warning("Google Sheets not configured. Data extraction completed but cannot submit to Sheets.")
+            # No Google Sheets - offer download options
+            st.warning("Google Sheets not configured. Data extracted successfully!")
             
-            # Show extracted data
-            df = pd.DataFrame(st.session_state.extracted_data, 
-                             columns=["Senior", "Junior", "Dispatch", "Delay", "Completion", "Date"])
-            st.dataframe(df)
+            # Download as CSV
+            csv = df.to_csv(index=False)
+            st.download_button(
+                "📥 Download as CSV",
+                csv,
+                "telegram_data.csv",
+                "text/csv",
+                key='download-csv'
+            )
             
-            if st.button("Clear Data"):
+            if st.button("Clear Current Data"):
                 st.session_state.extracted_data = None
                 st.session_state.message_text = ""
+                st.rerun()
     
-    # Clear form using JavaScript if submitted
-    if st.session_state.submitted:
-        st.markdown(
-            """
-            <script>
-            const textArea = document.querySelector("textarea");
-            if (textArea) { textArea.value = ""; }
-            </script>
-            """,
-            unsafe_allow_html=True
+    # Show all collected data
+    if st.session_state.all_data:
+        st.markdown("---")
+        st.markdown("### All Collected Data")
+        all_df = pd.DataFrame(st.session_state.all_data,
+                             columns=["Senior", "Junior", "Dispatch", "Delay", "Completion", "Date"])
+        st.dataframe(all_df)
+        
+        # Download all data
+        all_csv = all_df.to_csv(index=False)
+        st.download_button(
+            "📥 Download All Data as CSV",
+            all_csv,
+            "all_telegram_data.csv",
+            "text/csv",
+            key='download-all-csv'
         )
-        st.session_state.submitted = False
+        
+        if st.button("Clear All Data"):
+            st.session_state.all_data = []
+            st.session_state.extracted_data = None
+            st.session_state.message_text = ""
+            st.rerun()
 
     # Instructions section
     with st.expander("ℹ️ How to use this app & Setup Instructions"):
@@ -256,34 +276,18 @@ PALERMO GALOT 7/4/3
         
         **For Production (Streamlit Cloud):**
         1. Go to your app settings → Secrets
-        2. Add your Google Cloud credentials in TOML format:
-        ```toml
-        [gcp_service_account]
-        type = "service_account"
-        project_id = "your-project-id"
-        private_key_id = "your-private-key-id"
-        private_key = "-----BEGIN PRIVATE KEY-----\\nYOUR_KEY\\n-----END PRIVATE KEY-----\\n"
-        client_email = "your-service-account@project.iam.gserviceaccount.com"
-        client_id = "your-client-id"
-        auth_uri = "https://accounts.google.com/o/oauth2/auth"
-        token_uri = "https://oauth2.googleapis.com/token"
-        auth_provider_x509_cert_url = "https://www.googleapis.com/oauth2/v1/certs"
-        client_x509_cert_url = "https://www.googleapis.com/robot/v1/metadata/x509/your-service-account%40project.iam.gserviceaccount.com"
-        ```
+        2. Add your Google Cloud credentials in TOML format
         3. Ensure your service account has access to the Google Sheet
         
         **For Local Development:**
-        1. **Create a Service Account** in Google Cloud Console
-        2. **Download the credentials.json** file
-        3. **Place credentials.json** in the same folder as this app
-        4. **Share your Google Sheet** with the service account email
+        The app works without setup! Data is stored in your browser session.
         
         ## How to use:
         1. Copy the entire report message from Telegram
         2. Paste it into the text area above
         3. Click 'Parse Data'
         4. Review the extracted data
-        5. Confirm submission to send the data to Google Sheets (if configured)
+        5. Download as CSV or submit to Google Sheets (if configured)
         
         **Expected format:**
         ```
