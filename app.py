@@ -16,25 +16,25 @@ SCOPES = ['https://www.googleapis.com/auth/spreadsheets']
 @st.cache_resource
 def init_google_sheets():
     try:
-        # Check if Streamlit Secrets are available
+        # Check if Streamlit Secrets are available (production)
         if 'gcp_service_account' in st.secrets:
             # Use Streamlit Secrets
             creds_info = dict(st.secrets['gcp_service_account'])
             creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
             st.success("✅ Using Google Cloud credentials from Streamlit Secrets")
         else:
-            # Fallback to credentials.json file for local development
+            # For local development, check if credentials.json exists
             SERVICE_ACCOUNT_FILE = 'credentials.json'
             if os.path.exists(SERVICE_ACCOUNT_FILE):
                 creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
-                st.warning("⚠️ Using local credentials file - not recommended for production")
+                st.warning("⚠️ Using local credentials file")
             else:
-                st.error("""
-                ❌ Google Sheets credentials not found!
-                
-                Please either:
-                1. Set up Streamlit Secrets with your GCP credentials in the app settings, OR
-                2. Place credentials.json in the app directory for local development
+                # No credentials available
+                st.warning("⚠️ Google Sheets not configured")
+                st.info("""
+                To enable Google Sheets functionality:
+                1. For production: Add credentials to Streamlit Secrets
+                2. For local testing: Place credentials.json in app directory
                 """)
                 return None
                 
@@ -42,7 +42,6 @@ def init_google_sheets():
         return service.spreadsheets()
     except Exception as e:
         st.error(f"Error initializing Google Sheets API: {e}")
-        st.info("Please check your Google credentials and ensure the service account has access to the spreadsheet.")
         return None
 
 # Extract data from the specific format
@@ -170,12 +169,9 @@ PALERMO GALOT 7/4/3
 """
         )
         
-        submitted = st.form_submit_button("Submit to Google Sheets", type="primary")
+        submitted = st.form_submit_button("Parse Data", type="primary")
     
     if submitted:
-        if not sheet:
-            st.error("Google Sheets not properly initialized. Check your credentials.")
-            
         if message.strip() == "":
             st.warning("Please paste a message first.")
         else:
@@ -203,30 +199,42 @@ PALERMO GALOT 7/4/3
                 st.error(f"Error: {str(e)}")
     
     # Show confirmation and submission section
-    if st.session_state.extracted_data and sheet:
-        confirm = st.checkbox("Confirm submission to Google Sheets")
-        if confirm:
-            if st.button("Final Submit to Google Sheets"):
-                with st.spinner("Submitting to Google Sheets..."):
-                    try:
-                        result = sheet.values().append(
-                            spreadsheetId=SPREADSHEET_ID,
-                            range=RANGE_NAME,
-                            valueInputOption="USER_ENTERED",
-                            body={"values": st.session_state.extracted_data}
-                        ).execute()
-                        
-                        st.success(f"✅ Successfully submitted {len(st.session_state.extracted_data)} rows to Google Sheets!")
-                        st.balloons()
-                        
-                        # Clear the input and data
-                        st.session_state.message_text = ""
-                        st.session_state.extracted_data = None
-                        st.session_state.submitted = True
-                        
-                    except Exception as e:
-                        st.error(f"Error submitting to Google Sheets: {str(e)}")
-                        st.info("Please ensure: 1) Your service account has edit access to the Google Sheet, 2) The Sheet ID is correct, 3) The Google Sheet exists")
+    if st.session_state.extracted_data:
+        if sheet:
+            confirm = st.checkbox("Confirm submission to Google Sheets")
+            if confirm:
+                if st.button("Final Submit to Google Sheets"):
+                    with st.spinner("Submitting to Google Sheets..."):
+                        try:
+                            result = sheet.values().append(
+                                spreadsheetId=SPREADSHEET_ID,
+                                range=RANGE_NAME,
+                                valueInputOption="USER_ENTERED",
+                                body={"values": st.session_state.extracted_data}
+                            ).execute()
+                            
+                            st.success(f"✅ Successfully submitted {len(st.session_state.extracted_data)} rows to Google Sheets!")
+                            st.balloons()
+                            
+                            # Clear the input and data
+                            st.session_state.message_text = ""
+                            st.session_state.extracted_data = None
+                            st.session_state.submitted = True
+                            
+                        except Exception as e:
+                            st.error(f"Error submitting to Google Sheets: {str(e)}")
+                            st.info("Please ensure: 1) Your service account has edit access to the Google Sheet, 2) The Sheet ID is correct, 3) The Google Sheet exists")
+        else:
+            st.warning("Google Sheets not configured. Data extraction completed but cannot submit to Sheets.")
+            
+            # Show extracted data
+            df = pd.DataFrame(st.session_state.extracted_data, 
+                             columns=["Senior", "Junior", "Dispatch", "Delay", "Completion", "Date"])
+            st.dataframe(df)
+            
+            if st.button("Clear Data"):
+                st.session_state.extracted_data = None
+                st.session_state.message_text = ""
     
     # Clear form using JavaScript if submitted
     if st.session_state.submitted:
@@ -248,7 +256,20 @@ PALERMO GALOT 7/4/3
         
         **For Production (Streamlit Cloud):**
         1. Go to your app settings → Secrets
-        2. Add your Google Cloud credentials in TOML format
+        2. Add your Google Cloud credentials in TOML format:
+        ```toml
+        [gcp_service_account]
+        type = "service_account"
+        project_id = "your-project-id"
+        private_key_id = "your-private-key-id"
+        private_key = "-----BEGIN PRIVATE KEY-----\\nYOUR_KEY\\n-----END PRIVATE KEY-----\\n"
+        client_email = "your-service-account@project.iam.gserviceaccount.com"
+        client_id = "your-client-id"
+        auth_uri = "https://accounts.google.com/o/oauth2/auth"
+        token_uri = "https://oauth2.googleapis.com/token"
+        auth_provider_x509_cert_url = "https://www.googleapis.com/oauth2/v1/certs"
+        client_x509_cert_url = "https://www.googleapis.com/robot/v1/metadata/x509/your-service-account%40project.iam.gserviceaccount.com"
+        ```
         3. Ensure your service account has access to the Google Sheet
         
         **For Local Development:**
@@ -260,9 +281,9 @@ PALERMO GALOT 7/4/3
         ## How to use:
         1. Copy the entire report message from Telegram
         2. Paste it into the text area above
-        3. Click 'Submit to Google Sheets'
+        3. Click 'Parse Data'
         4. Review the extracted data
-        5. Confirm submission to send the data to Google Sheets
+        5. Confirm submission to send the data to Google Sheets (if configured)
         
         **Expected format:**
         ```
