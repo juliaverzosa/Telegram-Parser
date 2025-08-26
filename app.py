@@ -5,24 +5,39 @@ from google.oauth2.service_account import Credentials
 import pandas as pd
 from datetime import datetime
 import os
+import json
 
 # Configuration
 SPREADSHEET_ID = '163qEg3eJ6cHY8RjnMeiargVhDjdzZxVJD8dy4uBYtd8'
 RANGE_NAME = 'Sheet1!A2:F'
 SCOPES = ['https://www.googleapis.com/auth/spreadsheets']
-SERVICE_ACCOUNT_FILE = 'credentials.json'
 
 # Initialize Google Sheets API
 @st.cache_resource
 def init_google_sheets():
     try:
-        # Check if credentials.json exists for local development
-        if os.path.exists(SERVICE_ACCOUNT_FILE):
-            creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+        # Check if Streamlit Secrets are available
+        if 'gcp_service_account' in st.secrets:
+            # Use Streamlit Secrets
+            creds_info = dict(st.secrets['gcp_service_account'])
+            creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
+            st.success("✅ Using Google Cloud credentials from Streamlit Secrets")
         else:
-            st.error("credentials.json file not found. Please place it in the same directory as this app.")
-            return None
-            
+            # Fallback to credentials.json file for local development
+            SERVICE_ACCOUNT_FILE = 'credentials.json'
+            if os.path.exists(SERVICE_ACCOUNT_FILE):
+                creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+                st.warning("⚠️ Using local credentials file - not recommended for production")
+            else:
+                st.error("""
+                ❌ Google Sheets credentials not found!
+                
+                Please either:
+                1. Set up Streamlit Secrets with your GCP credentials in the app settings, OR
+                2. Place credentials.json in the app directory for local development
+                """)
+                return None
+                
         service = build('sheets', 'v4', credentials=creds)
         return service.spreadsheets()
     except Exception as e:
@@ -229,14 +244,19 @@ PALERMO GALOT 7/4/3
     # Instructions section
     with st.expander("ℹ️ How to use this app & Setup Instructions"):
         st.markdown("""
-        ## Setup Instructions for Local Development:
+        ## Setup Instructions:
         
+        **For Production (Streamlit Cloud):**
+        1. Go to your app settings → Secrets
+        2. Add your Google Cloud credentials in TOML format
+        3. Ensure your service account has access to the Google Sheet
+        
+        **For Local Development:**
         1. **Create a Service Account** in Google Cloud Console
         2. **Download the credentials.json** file
         3. **Place credentials.json** in the same folder as this app
         4. **Share your Google Sheet** with the service account email
-        5. **Verify the Sheet ID** is correct in the code
-
+        
         ## How to use:
         1. Copy the entire report message from Telegram
         2. Paste it into the text area above
